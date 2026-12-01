@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.dispatch_feature import router as feature_router
 from app.intake import router as intake_router
+from app.quarantine_disposition import router as quarantine_router
 from app.config import settings
 from app.routers import ROUTERS
 from app.store import store
@@ -40,5 +41,8 @@ def overview() -> dict[str, object]:
 # 否则固定路径会被动态路径抢先匹配。
 app.include_router(feature_router)
 app.include_router(intake_router)
+# 隔离处置工作台的固定路径（/api/quarantine/eligible 等）必须先于
+# 通用资源路由 /api/{module}/{entry_id} 注册，避免被动态路径吞掉。
+app.include_router(quarantine_router)
 for module in ROUTERS:
     app.include_router(module.router)

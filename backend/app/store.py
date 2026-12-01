@@ -32,16 +32,35 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """Edit one module; kept for the generic resource services."""
+        with self.edit_many(module):
+            yield
+
+    @contextmanager
+    def edit_many(self, *modules):
+        """Edit several modules in one transaction so domain hand-offs stay atomic.
+
+        Yields a mapping of module name to its live record list. The mapping is
+        written back only when the block exits cleanly, so a validation error rolls
+        every module back together.
+        """
+        modules = tuple(modules)
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
-            try:
-                yield
+            for module in modules:
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT OR IGNORE INTO modules VALUES (?,?)",
+                    (module, json.dumps([], ensure_ascii=False)),
                 )
+            records = {module: self.read(db, module) for module in modules}
+            token = self.active.set((db, records))
+            try:
+                yield records
+                for module, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), module),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +77,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
